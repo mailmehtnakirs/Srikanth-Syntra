@@ -1,0 +1,103 @@
+
+design_task:
+  description: >
+    Analyze the user's software development requirement:
+    {requirement}
+
+    Act as a senior software architect.
+    Understand the functional and technical requirements.
+    Select an appropriate technology stack.
+    Define the application architecture, components,
+    project structure, APIs, and implementation steps.
+
+    Keep the design practical and avoid unnecessary complexity.
+    Save the technical design in the sandbox as design.md.
+  expected_output: >
+    A technical design document saved as design.md.
+    Include architecture, technology choices,
+    project structure, and implementation instructions.
+  agent: engineering_lead
+
+code_task:
+  description: >
+    Implement the backend based on the approved design
+    and the user's requirement:
+    {requirement}
+
+    Read design.md before implementation.
+    Inspect existing sandbox files before creating files.
+
+    Implement the required functionality using the selected
+    technology stack.
+
+    Follow these rules:
+    - Keep the implementation simple and maintainable.
+    - Create only necessary files.
+    - Avoid unnecessary dependencies.
+    - Do not overwrite unrelated files.
+    - Write one file at a time.
+    - Validate the implementation.
+    - Use sandbox tools for all project file operations.
+
+    Save all generated backend files in the sandbox.
+  expected_output: >
+    A working backend implementation saved in the sandbox.
+    Include a summary of files created and functionality implemented.
+  agent: backend_engineer
+
+frontend_task:
+  description: >
+    Implement the frontend based on the approved design
+    and the user's requirement:
+    {requirement}
+
+    Read design.md and inspect existing sandbox files.
+
+    Determine whether a separate frontend is required.
+
+    If a frontend is required:
+    - Create a simple, responsive user interface.
+    - Integrate it with the backend.
+    - Follow the approved architecture.
+    - Avoid unnecessary dependencies.
+    - Validate the frontend implementation.
+
+    If no separate frontend is required,
+    do not create unnecessary frontend files.
+
+    Do not delete or overwrite unrelated files.
+  expected_output: >
+    A completed frontend integrated with the backend,
+    or confirmation that a separate frontend is not required.
+    Include a summary of files created.
+  agent: frontend_engineer
+
+test_task:
+  description: >
+    Test the completed application against the user's requirement:
+    {requirement}
+
+    Inspect the sandbox project files.
+
+    Perform appropriate validation:
+    - Check project structure.
+    - Validate source files.
+    - Run available tests.
+    - Check application startup where practical.
+    - Identify missing functionality.
+    - Fix straightforward implementation errors.
+
+    Do not delete existing project files.
+    Do not make unnecessary architectural changes.
+
+    Report any tests that could not be executed
+    and explain why.
+  expected_output: >
+    A testing report containing:
+    - Validation performed.
+    - Tests executed.
+    - Test results.
+    - Defects identified.
+    - Fixes applied.
+    - Remaining limitations.
+  agent: test_engineer
