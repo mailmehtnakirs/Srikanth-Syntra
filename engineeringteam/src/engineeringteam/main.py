@@ -1,4 +1,5 @@
 
+import os
 import queue
 import threading
 import tempfile
@@ -32,7 +33,6 @@ EXCLUDED_DIRS = {
     "node_modules",
 }
 
-# Never delete these files during sandbox cleanup.
 PROTECTED_FILES = {
     "pyproject.toml",
 }
@@ -89,16 +89,15 @@ def history_snapshot(history):
 
 
 # --------------------------------------------------
-# Build LLM conversation context
+# Conversation context for CrewAI
 # --------------------------------------------------
 
 def build_conversation_context(history):
     """
-    Include the complete previous chatbot conversation
-    in the next CrewAI requirement.
+    Pass previous user and assistant messages to CrewAI.
 
-    This allows the agents to understand follow-up requests
-    instead of treating every build as an unrelated task.
+    This allows Syntra to understand follow-up requirements
+    and modify previously generated applications.
     """
 
     if not history:
@@ -133,81 +132,40 @@ def build_conversation_context(history):
 
     return "\n\n".join([
         "PREVIOUS CONVERSATION HISTORY",
-        "Use this conversation to understand follow-up requirements.",
-        "Preserve relevant decisions, existing functionality, "
-        "technical choices, and user instructions.",
-        "Do not unnecessarily recreate or remove previously generated work.",
+        "Use the complete previous conversation to understand "
+        "the user's requirements and follow-up instructions.",
+        "Preserve previously agreed technical decisions.",
+        "When the user requests changes to an existing application, "
+        "modify the existing project instead of recreating it.",
+        "Do not delete existing project files unless explicitly requested.",
         "",
         *conversation
     ])
 
 
 # --------------------------------------------------
-# Sandbox cleanup
+# Sandbox management
 # --------------------------------------------------
 
-def clean_sandbox():
+def prepare_sandbox():
     """
-    Clean previous generated files while preserving:
+    Ensure the sandbox exists.
 
-    - sandbox/pyproject.toml
-    - Excluded directories and their contents
+    IMPORTANT:
+    Do not clean the sandbox between builds.
+
+    Existing generated files must remain available so
+    CrewAI can modify previously generated applications.
     """
 
     SANDBOX_DIR.mkdir(parents=True, exist_ok=True)
 
-    deleted_files = 0
-    deleted_directories = 0
+    protected_file = SANDBOX_DIR / "pyproject.toml"
 
-    protected_paths = {
-        (SANDBOX_DIR / filename).resolve()
-        for filename in PROTECTED_FILES
-    }
+    if protected_file.exists():
+        print("Preserving sandbox/pyproject.toml")
 
-    all_paths = sorted(
-        SANDBOX_DIR.rglob("*"),
-        key=lambda path: len(path.parts),
-        reverse=True
-    )
-
-    for path in all_paths:
-
-        relative_path = path.relative_to(SANDBOX_DIR)
-
-        # Preserve excluded directories and their contents.
-        if any(
-            part in EXCLUDED_DIRS
-            for part in relative_path.parts
-        ):
-            continue
-
-        # Preserve protected files.
-        if path.resolve() in protected_paths:
-            continue
-
-        try:
-
-            if path.is_symlink() or path.is_file():
-
-                path.unlink()
-                deleted_files += 1
-
-            elif path.is_dir():
-
-                path.rmdir()
-                deleted_directories += 1
-
-        except OSError:
-            # Keep directories containing protected content.
-            pass
-
-    print(
-        f"Sandbox cleanup completed: "
-        f"{deleted_files} files deleted, "
-        f"{deleted_directories} directories removed."
-    )
-
-    print("Preserved: sandbox/pyproject.toml")
+    print(f"Existing project files retained in: {SANDBOX_DIR}")
 
 
 # --------------------------------------------------
@@ -247,6 +205,7 @@ def create_project_zip():
 
             relative_path = file_path.relative_to(SANDBOX_DIR)
 
+            # Exclude virtual environments, caches and Git data.
             if any(
                 part in EXCLUDED_DIRS
                 for part in relative_path.parts
@@ -327,7 +286,7 @@ def get_chat_message(progress_value):
 
 def run_requirement(requirement, history):
 
-    # Preserve all previous messages.
+    # Preserve the complete existing conversation.
     history = normalize_history(history)
 
     requirement = (requirement or "").strip()
@@ -361,13 +320,10 @@ def run_requirement(requirement, history):
         )
         return
 
-    progress_queue = None
-
     try:
 
         # --------------------------------------------------
-        # Capture previous conversation BEFORE adding
-        # the current requirement.
+        # Capture previous conversation.
         # --------------------------------------------------
 
         previous_context = build_conversation_context(history)
@@ -390,7 +346,6 @@ def run_requirement(requirement, history):
             )
         })
 
-        # Display existing conversation plus new requirement.
         yield (
             history_snapshot(history),
             "",
@@ -399,14 +354,13 @@ def run_requirement(requirement, history):
         )
 
         # --------------------------------------------------
-        # Clean sandbox only.
-        # Chat history is never cleared here.
+        # Preserve existing project files.
         # --------------------------------------------------
 
-        clean_sandbox()
+        prepare_sandbox()
 
         # --------------------------------------------------
-        # Prepare the requirement with previous chat context.
+        # Prepare CrewAI requirement.
         # --------------------------------------------------
 
         if previous_context:
@@ -419,17 +373,38 @@ CURRENT REQUIREMENT
 
 {requirement}
 
-IMPORTANT:
-Treat the current requirement as the latest instruction.
-Use the previous conversation to understand references,
-follow-up changes, and previously agreed decisions.
+IMPORTANT INSTRUCTIONS:
 
-Do not ignore relevant earlier requirements.
+1. Treat the current requirement as the latest instruction.
+
+2. Use previous conversation messages to understand
+   follow-up requests and existing application decisions.
+
+3. Inspect existing sandbox files before implementing changes.
+
+4. If the user requests modifications to an existing application,
+   update the existing files instead of creating a separate project.
+
+5. Preserve existing functionality unless the user explicitly
+   requests its removal.
+
+6. Do not delete existing project files unnecessarily.
+
+7. Run appropriate tests after implementing the changes.
 """
 
         else:
 
-            crew_requirement = requirement
+            crew_requirement = f"""
+CURRENT REQUIREMENT
+===================
+
+{requirement}
+
+Inspect the sandbox before creating files.
+Preserve existing files and functionality unless
+the user explicitly requests a fresh project.
+"""
 
         # --------------------------------------------------
         # Queues
@@ -491,7 +466,9 @@ Do not ignore relevant earlier requirements.
 
                         last_progress = progress_value
 
-                        # Update only the current assistant message.
+                        # Only update the current assistant message.
+                        # Previous conversation remains untouched.
+
                         history[-1]["content"] = (
                             "I'm building your project...\n\n"
                             f"**Progress: {progress_value}%**\n\n"
@@ -517,7 +494,6 @@ Do not ignore relevant earlier requirements.
             except queue.Empty:
                 pass
 
-            # Continue displaying existing history.
             threading.Event().wait(0.5)
 
         worker.join()
@@ -538,7 +514,7 @@ Do not ignore relevant earlier requirements.
             if zip_file:
 
                 history[-1]["content"] += (
-                    "\n\nYour project ZIP is available below."
+                    "\n\nYour complete project ZIP is available below."
                 )
 
                 yield (
@@ -581,7 +557,7 @@ Do not ignore relevant earlier requirements.
                 f"Error details:\n{error_message}"
             )
 
-            # Attempt to provide partial project.
+            # Preserve and offer partial project files.
             zip_file = create_project_zip()
 
             if zip_file:
@@ -706,7 +682,7 @@ def create_interface():
         )
 
         # --------------------------------------------------
-        # Submit
+        # Submit button
         # --------------------------------------------------
 
         send_button.click(
@@ -723,7 +699,10 @@ def create_interface():
             ]
         )
 
-        # Enter key submission.
+        # --------------------------------------------------
+        # Enter key submission
+        # --------------------------------------------------
+
         requirement.submit(
             fn=run_requirement,
             inputs=[
@@ -750,6 +729,8 @@ def run():
     demo = create_interface()
 
     demo.queue().launch(
+        server_name="0.0.0.0",
+        server_port=int(os.environ.get("PORT", 10000)),
         css=CSS,
         js=JS
     )
